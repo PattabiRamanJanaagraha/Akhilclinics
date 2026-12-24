@@ -1,0 +1,644 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Akhil Clinic REST API",
+    "version": "1.0.0",
+    "description": "Portable PostgreSQL-backed REST API for Akhil Clinic (Dr. P.K. Asokan, Anna Nagar East, Chennai). Covers admin credential provisioning, cookie-based HMAC-SHA256 authentication, public appointment booking & inquiry submission, admin CRUD operations, and SQL analytics aggregations.\n\n**Response Envelope:** Every endpoint returns `{ data, error, statusCode }` with explicit HTTP status codes.\n\n**Auth Flow:** Call `POST /api/admin/login` (with credentials created via `POST /api/admin/users`) to receive the signed `HttpOnly` cookie `akhil_admin_session` (8-hour expiry).",
+    "contact": {
+      "name": "Akhil Clinic",
+      "email": "drpkashokan66@gmail.com",
+      "url": "https://akhilclinics.com"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:3000",
+      "description": "Local Development Server"
+    },
+    {
+      "url": "https://akhilclinics.com",
+      "description": "Production (Vercel)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Admin Auth",
+      "description": "Admin user provisioning, login, logout, and session profile inspection"
+    },
+    {
+      "name": "Appointments",
+      "description": "Public booking submission and admin appointment management"
+    },
+    {
+      "name": "Inquiries",
+      "description": "Public callback/contact inquiries and admin conversion linking"
+    },
+    {
+      "name": "Analytics",
+      "description": "SQL-aggregated clinic KPIs, service demand, and 14-day trends"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "akhil_admin_session",
+        "description": "HMAC-SHA256 signed HttpOnly session cookie issued by POST /api/admin/login (8-hour TTL)."
+      },
+      "setupSecretHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-admin-setup-secret",
+        "description": "Server setup secret matching ADMIN_SETUP_SECRET. Required on POST /api/admin/users when no admin session cookie is present."
+      }
+    },
+    "schemas": {
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": ["data", "error", "statusCode"],
+        "properties": {
+          "data": { "nullable": true, "example": null },
+          "error": { "type": "string", "example": "Unauthorized. Admin session required." },
+          "statusCode": { "type": "integer", "example": 401 }
+        }
+      },
+      "AppointmentStatus": {
+        "type": "string",
+        "enum": ["pending", "confirmed", "completed", "cancelled", "no_show"]
+      },
+      "InquiryStatus": {
+        "type": "string",
+        "enum": ["new", "contacted", "converted", "closed"]
+      },
+      "AdminUser": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "full_name": { "type": "string", "example": "Clinic Administrator" },
+          "email": { "type": "string", "format": "email", "example": "admin@akhilclinics.com" },
+          "role": { "type": "string", "example": "admin" },
+          "is_active": { "type": "boolean", "example": true },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateAdminUserRequest": {
+        "type": "object",
+        "required": ["full_name", "email", "password"],
+        "properties": {
+          "full_name": { "type": "string", "minLength": 2, "maxLength": 120, "example": "Clinic Administrator" },
+          "email": { "type": "string", "format": "email", "maxLength": 255, "example": "admin@akhilclinics.com" },
+          "password": { "type": "string", "minLength": 10, "format": "password", "example": "StrongClinicPass!2026" },
+          "role": { "type": "string", "enum": ["admin", "staff", "super_admin"], "default": "admin" }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": { "type": "string", "format": "email", "example": "admin@akhilclinics.com" },
+          "password": { "type": "string", "format": "password", "example": "StrongClinicPass!2026" }
+        }
+      },
+      "Appointment": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "patient_name": { "type": "string", "example": "Ravi Kumar" },
+          "phone": { "type": "string", "example": "+91 98765 43210" },
+          "email": { "type": "string", "format": "email", "nullable": true, "example": "ravi@example.com" },
+          "department_or_service": { "type": "string", "example": "Piles (Haemorrhoids) / Laser Piles Treatment" },
+          "doctor_name": { "type": "string", "nullable": true, "example": "Dr. P.K. Asokan" },
+          "preferred_date": { "type": "string", "format": "date", "example": "2026-12-26" },
+          "preferred_time_slot": { "type": "string", "example": "Morning: 9:30 AM – 10:30 AM" },
+          "source_page": { "type": "string", "example": "/book-now" },
+          "notes": { "type": "string", "nullable": true, "example": "Consultation for recurring discomfort." },
+          "status": { "$ref": "#/components/schemas/AppointmentStatus" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateAppointmentRequest": {
+        "type": "object",
+        "required": ["patient_name", "phone", "department_or_service", "preferred_date", "preferred_time_slot"],
+        "properties": {
+          "patient_name": { "type": "string", "minLength": 2, "maxLength": 150, "example": "Ravi Kumar" },
+          "phone": { "type": "string", "minLength": 8, "maxLength": 30, "example": "+919876543210" },
+          "email": { "type": "string", "format": "email", "example": "ravi@example.com" },
+          "department_or_service": { "type": "string", "maxLength": 150, "example": "General Surgical Consultation" },
+          "doctor_name": { "type": "string", "maxLength": 150, "default": "Dr. P.K. Asokan" },
+          "preferred_date": { "type": "string", "format": "date", "example": "2026-12-26" },
+          "preferred_time_slot": { "type": "string", "maxLength": 50, "example": "Morning: 9:30 AM – 10:30 AM" },
+          "source_page": { "type": "string", "maxLength": 255, "default": "/book-now" },
+          "notes": { "type": "string", "maxLength": 2000, "example": "First visit, bringing prior ultrasound report." }
+        }
+      },
+      "UpdateAppointmentRequest": {
+        "type": "object",
+        "properties": {
+          "status": { "$ref": "#/components/schemas/AppointmentStatus" },
+          "preferred_date": { "type": "string", "format": "date", "example": "2026-12-27" },
+          "preferred_time_slot": { "type": "string", "maxLength": 50, "example": "Evening: 5:30 PM – 6:30 PM" },
+          "notes": { "type": "string", "nullable": true, "maxLength": 2000 }
+        }
+      },
+      "Inquiry": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "full_name": { "type": "string", "example": "Meena Nair" },
+          "phone": { "type": "string", "example": "+919876501234" },
+          "email": { "type": "string", "format": "email", "nullable": true, "example": "meena@example.com" },
+          "subject": { "type": "string", "nullable": true, "example": "Evening consultation availability" },
+          "message": { "type": "string", "example": "Are walk-ins accepted on Saturday evening?" },
+          "source_page": { "type": "string", "example": "/" },
+          "status": { "$ref": "#/components/schemas/InquiryStatus" },
+          "converted_appointment_id": { "type": "string", "format": "uuid", "nullable": true },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateInquiryRequest": {
+        "type": "object",
+        "required": ["full_name", "phone", "message"],
+        "properties": {
+          "full_name": { "type": "string", "minLength": 2, "maxLength": 150, "example": "Meena Nair" },
+          "phone": { "type": "string", "minLength": 8, "maxLength": 30, "example": "+919876501234" },
+          "email": { "type": "string", "format": "email", "example": "meena@example.com" },
+          "subject": { "type": "string", "maxLength": 200, "example": "Callback request" },
+          "message": { "type": "string", "minLength": 5, "maxLength": 3000, "example": "Please call back regarding hernia consultation timings." },
+          "source_page": { "type": "string", "maxLength": 255, "default": "/contact" }
+        }
+      },
+      "UpdateInquiryRequest": {
+        "type": "object",
+        "properties": {
+          "status": { "$ref": "#/components/schemas/InquiryStatus" },
+          "converted_appointment_id": { "type": "string", "format": "uuid", "nullable": true }
+        }
+      },
+      "Pagination": {
+        "type": "object",
+        "properties": {
+          "page": { "type": "integer", "example": 1 },
+          "limit": { "type": "integer", "example": 25 },
+          "total": { "type": "integer", "example": 42 },
+          "totalPages": { "type": "integer", "example": 2 }
+        }
+      },
+      "AnalyticsResponse": {
+        "type": "object",
+        "properties": {
+          "totalBookings": { "type": "integer", "example": 18 },
+          "pendingBookings": { "type": "integer", "example": 5 },
+          "confirmedBookings": { "type": "integer", "example": 4 },
+          "completedVisits": { "type": "integer", "example": 7 },
+          "cancelledBookings": { "type": "integer", "example": 1 },
+          "noShowBookings": { "type": "integer", "example": 1 },
+          "totalInquiries": { "type": "integer", "example": 12 },
+          "pendingInquiries": { "type": "integer", "example": 6 },
+          "convertedInquiries": { "type": "integer", "example": 4 },
+          "bookingCompletionRate": { "type": "number", "example": 38.9 },
+          "inquiryConversionRate": { "type": "number", "example": 33.3 },
+          "conversionRate": { "type": "number", "example": 33.3 },
+          "formulas": {
+            "type": "object",
+            "properties": {
+              "bookingCompletionRate": { "type": "string", "example": "completedVisits / totalBookings * 100" },
+              "inquiryConversionRate": { "type": "string", "example": "convertedInquiries / totalInquiries * 100" }
+            }
+          },
+          "bookingsByService": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "service": { "type": "string" },
+                "count": { "type": "integer" }
+              }
+            }
+          },
+          "dailyTrend": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day": { "type": "string", "format": "date" },
+                "bookings": { "type": "integer" },
+                "inquiries": { "type": "integer" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/admin/users": {
+      "post": {
+        "tags": ["Admin Auth"],
+        "summary": "Create admin account",
+        "description": "Provisions a new admin account with a salted scrypt password hash. Requires either the `x-admin-setup-secret` header matching `ADMIN_SETUP_SECRET` OR an active `akhil_admin_session` cookie. Never returns `password_hash`.",
+        "security": [{ "setupSecretHeader": [] }, { "cookieAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateAdminUserRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Admin user created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": { "$ref": "#/components/schemas/AdminUser" },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 201 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "403": { "description": "Missing or invalid setup secret / admin session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "409": { "description": "Email already exists", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "500": { "description": "Database error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      }
+    },
+    "/api/admin/login": {
+      "post": {
+        "tags": ["Admin Auth"],
+        "summary": "Authenticate admin and set session cookie",
+        "description": "Verifies credentials with `crypto.scryptSync` + `crypto.timingSafeEqual` and checks `is_active = true`. Sets `HttpOnly` cookie `akhil_admin_session` (8h TTL).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated successfully",
+            "headers": {
+              "Set-Cookie": {
+                "schema": { "type": "string" },
+                "description": "HttpOnly SameSite=Lax cookie `akhil_admin_session`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": { "$ref": "#/components/schemas/AdminUser" },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 200 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Missing email or password", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "401": { "description": "Invalid credentials", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "403": { "description": "Account deactivated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      }
+    },
+    "/api/admin/logout": {
+      "post": {
+        "tags": ["Admin Auth"],
+        "summary": "Clear admin session cookie",
+        "responses": {
+          "200": {
+            "description": "Logged out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": { "loggedOut": { "type": "boolean", "example": true } }
+                    },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 200 }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/me": {
+      "get": {
+        "tags": ["Admin Auth"],
+        "summary": "Get current authenticated admin profile",
+        "security": [{ "cookieAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Current admin profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": { "$ref": "#/components/schemas/AdminUser" },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 200 }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "403": { "description": "Account inactive", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      }
+    },
+    "/api/appointments": {
+      "post": {
+        "tags": ["Appointments"],
+        "summary": "Create appointment request (Public)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateAppointmentRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Appointment request recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": { "$ref": "#/components/schemas/Appointment" },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 201 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "500": { "description": "Database error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      },
+      "get": {
+        "tags": ["Appointments"],
+        "summary": "List appointments (Admin)",
+        "security": [{ "cookieAuth": [] }],
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/AppointmentStatus" } },
+          { "name": "search", "in": "query", "schema": { "type": "string" }, "description": "Matches patient name, phone, email, or service" },
+          { "name": "fromDate", "in": "query", "schema": { "type": "string", "format": "date" } },
+          { "name": "toDate", "in": "query", "schema": { "type": "string", "format": "date" } },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1, "minimum": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 25, "minimum": 1, "maximum": 100 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated appointments list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": { "type": "array", "items": { "$ref": "#/components/schemas/Appointment" } },
+                        "pagination": { "$ref": "#/components/schemas/Pagination" }
+                      }
+                    },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 200 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid query parameter", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      }
+    },
+    "/api/appointments/{id}": {
+      "patch": {
+        "tags": ["Appointments"],
+        "summary": "Update appointment (Admin)",
+        "security": [{ "cookieAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateAppointmentRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Appointment updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": { "$ref": "#/components/schemas/Appointment" },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 200 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid ID or payload", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "404": { "description": "Appointment not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      },
+      "delete": {
+        "tags": ["Appointments"],
+        "summary": "Delete appointment (Admin)",
+        "security": [{ "cookieAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Appointment deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": { "type": "boolean", "example": true },
+                        "id": { "type": "string", "format": "uuid" }
+                      }
+                    },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 200 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid UUID", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "404": { "description": "Appointment not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      }
+    },
+    "/api/inquiries": {
+      "post": {
+        "tags": ["Inquiries"],
+        "summary": "Submit callback / patient inquiry (Public)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateInquiryRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Inquiry recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": { "$ref": "#/components/schemas/Inquiry" },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 201 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "500": { "description": "Database error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      },
+      "get": {
+        "tags": ["Inquiries"],
+        "summary": "List inquiries (Admin)",
+        "security": [{ "cookieAuth": [] }],
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/InquiryStatus" } },
+          { "name": "search", "in": "query", "schema": { "type": "string" } },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1, "minimum": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 25, "minimum": 1, "maximum": 100 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated inquiries list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": { "type": "array", "items": { "$ref": "#/components/schemas/Inquiry" } },
+                        "pagination": { "$ref": "#/components/schemas/Pagination" }
+                      }
+                    },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 200 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid query parameter", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      }
+    },
+    "/api/inquiries/{id}": {
+      "patch": {
+        "tags": ["Inquiries"],
+        "summary": "Update inquiry status or link converted appointment (Admin)",
+        "security": [{ "cookieAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateInquiryRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Inquiry updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": { "$ref": "#/components/schemas/Inquiry" },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 200 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid ID or payload", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "404": { "description": "Inquiry not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      }
+    },
+    "/api/admin/analytics": {
+      "get": {
+        "tags": ["Analytics"],
+        "summary": "Get clinic analytics aggregations (Admin)",
+        "security": [{ "cookieAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Aggregated KPI metrics, service demand, and 14-day trend",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": { "$ref": "#/components/schemas/AnalyticsResponse" },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 200 }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "500": { "description": "Database error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      }
+    }
+  }
+}

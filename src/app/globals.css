@@ -1,0 +1,101 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Extracted Brand Palette from https://akhilclinics.com/ (_next/static/css/d523f098486cc1bd.css) */
+  --color-brand-primary: #096B17;        /* --color-primary-600 */
+  --color-brand-primary-hover: #075713;  /* --color-primary-700 */
+  --color-brand-primary-deep: #05430F;   /* --color-primary-800 */
+  --color-brand-primary-dark: #032F0B;   /* --color-primary-900 */
+  --color-brand-primary-soft: #E6F4E9;   /* --color-primary-50 */
+  --color-brand-primary-100: #C0E5C8;    /* --color-primary-100 */
+  --color-brand-primary-200: #99D5A6;    /* --color-primary-200 */
+
+  --color-brand-secondary: #26A742;      /* --color-primary-500 */
+  --color-brand-secondary-light: #4CB663;/* --color-primary-400 */
+
+  --color-brand-accent: #4BB86D;         /* --color-accent-500 */
+  --color-brand-accent-hover: #3C9557;   /* --color-accent-600 */
+  --color-brand-accent-deep: #2D7141;    /* --color-accent-700 */
+  --color-brand-accent-soft: #F0FAF3;    /* --color-accent-50 */
+  --color-brand-accent-100: #D9F2E2;     /* --color-accent-100 */
+
+  --color-whatsapp: #25D366;             /* inline WhatsApp CTA hex */
+
+  /* Clinical Neutral Tokens (Strictly Light Mode) */
+  --color-bg-page: #FFFFFF;
+  --color-bg-surface: #F8FAFC;
+  --color-bg-botanical: #F7F9F5;         /* extracted inline tint */
+  --color-bg-beige: #FFFEF5;             /* --color-beige-50 */
+  --color-border-subtle: #E2E8F0;
+  --color-border-botanical: #E5E9E3;     /* extracted inline border */
+  --color-text-primary: #0F172A;
+  --color-text-secondary: #475569;
+
+  /* Semantic State Tokens */
+  --color-semantic-success: #059669;
+  --color-semantic-warning: #D97706;
+  --color-semantic-error: #DC2626;
+  --color-semantic-info: #2563EB;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    color-scheme: light;
+    background-color: var(--color-bg-page);
+    color: var(--color-text-primary);
+  }
+
+  body {
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    background-color: var(--color-bg-page);
+    color: var(--color-text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-plus-jakarta-sans), system-ui, -apple-system, sans-serif;
+    color: var(--color-text-primary);
+    letter-spacing: -0.02em;
+  }
+}
+
+@layer components {
+  .container-clinical {
+    @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand-primary px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-primary-hover focus:outline-none focus:ring-2 focus:ring-brand-primary focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-border-subtle bg-white px-5 py-2.5 text-sm font-semibold text-ink-primary transition-colors hover:border-brand-primary/40 hover:bg-brand-primary-soft hover:text-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-whatsapp {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-[#168A41] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#127035] focus:outline-none focus:ring-2 focus:ring-[#168A41] focus:ring-offset-2;
+  }
+
+  .section-eyebrow {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-brand-primary-100 bg-brand-primary-soft px-3 py-1 text-xs font-semibold uppercase tracking-wider text-brand-primary;
+  }
+
+  .clinical-card {
+    @apply rounded-2xl border border-border-subtle bg-white p-6 shadow-card transition-all duration-200;
+  }
+
+  .clinical-input {
+    @apply w-full rounded-lg border border-border-subtle bg-white px-3.5 py-2.5 text-sm text-ink-primary placeholder:text-slate-400 transition-colors focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 disabled:bg-surface-soft disabled:opacity-70;
+  }
+}
+
+/* Smooth print styles for legal & guide pages */
+@media print {
+  header, footer, .no-print {
+    display: none !important;
+  }
+}
