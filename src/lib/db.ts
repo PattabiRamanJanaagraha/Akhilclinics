@@ -33,7 +33,8 @@ export function getPool(): Pool {
   const pool = new Pool({
     connectionString,
     ssl: useSsl ? { rejectUnauthorized: false } : undefined,
-    max: 10,
+    // Keep pool modest for short-lived Vercel Serverless Functions (pair with port 6543 pooler on Supabase)
+    max: 5,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
   });
