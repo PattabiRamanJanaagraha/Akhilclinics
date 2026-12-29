@@ -12,6 +12,53 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const session = getAdminSessionFromRequest(req);
+  if (!session) {
+    return apiError('Unauthorized. Admin session required.', 401);
+  }
+
+  const { id } = await params;
+  if (!isValidUuid(id)) {
+    return apiError('Invalid appointment ID format.', 400);
+  }
+
+  try {
+    const adminCheck = await query<{ is_active: boolean }>(
+      'SELECT is_active FROM admin_users WHERE id = $1 LIMIT 1',
+      [session.sub]
+    );
+    if (adminCheck.rows.length === 0) {
+      return apiError('Admin account not found.', 401);
+    }
+    if (!adminCheck.rows[0].is_active) {
+      return apiError('Admin account is inactive.', 403);
+    }
+
+    const result = await query(
+      `SELECT id, patient_name, phone, email, department_or_service, doctor_name,
+              preferred_date::text AS preferred_date, preferred_time_slot,
+              source_page, notes, status, created_at, updated_at
+       FROM appointments
+       WHERE id = $1`,
+      [id]
+    );
+
+    if (result.rows.length === 0) {
+      return apiError('Appointment not found.', 404);
+    }
+
+    const res = apiSuccess(result.rows[0], 200);
+    res.headers.set('Cache-Control', 'no-store');
+    return res;
+  } catch (err) {
+    return handleDatabaseError(err);
+  }
+}
+
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }

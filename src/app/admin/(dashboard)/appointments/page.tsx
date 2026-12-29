@@ -1,34 +1,29 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Loader2, RefreshCw, Search, Trash2 } from 'lucide-react';
-import { APPOINTMENT_STATUSES, AppointmentStatus } from '@/lib/validation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Eye, Loader2, RefreshCw, Search, X } from 'lucide-react';
+import {
+  APPOINTMENT_STATUS_BADGES,
+  AppointmentDetailDrawer,
+  AppointmentRecord,
+} from '@/components/AppointmentDetailDrawer';
+import { formatStatusLabel } from '@/lib/contact';
+import { APPOINTMENT_STATUSES } from '@/lib/validation';
 
-interface AppointmentRow {
-  id: string;
-  patient_name: string;
-  phone: string;
-  email: string | null;
-  department_or_service: string;
-  doctor_name: string | null;
-  preferred_date: string;
-  preferred_time_slot: string;
-  source_page: string;
-  notes: string | null;
-  status: AppointmentStatus;
-  created_at: string;
+function syncAppointmentUrl(id: string | null) {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (id) {
+    url.searchParams.set('appointment', id);
+  } else {
+    url.searchParams.delete('appointment');
+  }
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  window.history.replaceState(window.history.state, '', next);
 }
 
-const STATUS_BADGES: Record<AppointmentStatus, string> = {
-  pending: 'bg-amber-50 text-amber-800 border-amber-200',
-  confirmed: 'bg-blue-50 text-blue-800 border-blue-200',
-  completed: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-  cancelled: 'bg-red-50 text-red-800 border-red-200',
-  no_show: 'bg-slate-100 text-slate-700 border-slate-200',
-};
-
 export default function AdminAppointmentsPage() {
-  const [items, setItems] = useState<AppointmentRow[]>([]);
+  const [items, setItems] = useState<AppointmentRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -39,89 +34,176 @@ export default function AdminAppointmentsPage() {
   const [toDate, setToDate] = useState('');
 
   const [loading, setLoading] = useState(true);
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<AppointmentRow | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const fetchAppointments = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    const params = new URLSearchParams();
-    if (statusFilter !== 'all') params.set('status', statusFilter);
-    if (search.trim()) params.set('search', search.trim());
-    if (fromDate) params.set('fromDate', fromDate);
-    if (toDate) params.set('toDate', toDate);
-    params.set('page', String(page));
-    params.set('limit', '20');
+  // Drawer & URL sync state
+  const [selectedAppointmentId, setSelectedAppointmentId] = useState<string | null>(null);
+  const [pendingSwitchId, setPendingSwitchId] = useState<string | null>(null);
+  const [isDrawerDirty, setIsDrawerDirty] = useState(false);
 
-    try {
-      const res = await fetch(`/api/appointments?${params.toString()}`, {
-        cache: 'no-store',
-      });
-      const json = await res.json();
-      if (!res.ok || json.error) {
-        setErrorMsg(json.error || `Failed to load appointments (HTTP ${res.status}).`);
-        return;
-      }
-      setItems(json.data.items);
-      setTotal(json.data.pagination.total);
-      setTotalPages(json.data.pagination.totalPages);
-    } catch {
-      setErrorMsg('Network error while loading appointments.');
-    } finally {
-      setLoading(false);
+  // Restore open drawer from ?appointment=<id> on initial mount
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const idFromUrl = params.get('appointment')?.trim();
+    if (idFromUrl) {
+      setSelectedAppointmentId(idFromUrl);
     }
-  }, [statusFilter, search, fromDate, toDate, page]);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showToast = useCallback((message: string) => {
+    setToastMsg(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMsg(null);
+      toastTimerRef.current = null;
+    }, 5000);
+  }, []);
+
+  const fetchAppointments = useCallback(
+    async (options?: { silent?: boolean; targetPage?: number }) => {
+      const silent = options?.silent ?? false;
+      const effectivePage = options?.targetPage ?? page;
+      if (!silent) {
+        setLoading(true);
+      }
+      setErrorMsg(null);
+      const params = new URLSearchParams();
+      if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (search.trim()) params.set('search', search.trim());
+      if (fromDate) params.set('fromDate', fromDate);
+      if (toDate) params.set('toDate', toDate);
+      params.set('page', String(effectivePage));
+      params.set('limit', '20');
+
+      try {
+        const res = await fetch(`/api/appointments?${params.toString()}`, {
+          cache: 'no-store',
+        });
+        const json = await res.json();
+        if (!res.ok || json.error) {
+          setErrorMsg(json.error || `Failed to load appointments (HTTP ${res.status}).`);
+          return;
+        }
+        setItems(json.data.items);
+        setTotal(json.data.pagination.total);
+        setTotalPages(json.data.pagination.totalPages);
+      } catch {
+        setErrorMsg('Network error while loading appointments.');
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [statusFilter, search, fromDate, toDate, page]
+  );
 
   useEffect(() => {
     void fetchAppointments();
   }, [fetchAppointments]);
 
-  async function handleStatusChange(id: string, nextStatus: AppointmentStatus) {
-    setUpdatingId(id);
-    setErrorMsg(null);
-    try {
-      const res = await fetch(`/api/appointments/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const json = await res.json();
-      if (!res.ok || json.error) {
-        setErrorMsg(json.error || 'Could not update status.');
+  const requestOpenAppointment = useCallback(
+    (id: string) => {
+      if (selectedAppointmentId === id) return;
+      if (selectedAppointmentId && isDrawerDirty) {
+        setPendingSwitchId(id);
         return;
       }
-      setItems((prev) =>
-        prev.map((row) => (row.id === id ? { ...row, status: json.data.status } : row))
-      );
-    } catch {
-      setErrorMsg('Network error while updating appointment status.');
-    } finally {
-      setUpdatingId(null);
-    }
-  }
+      setPendingSwitchId(null);
+      setSelectedAppointmentId(id);
+      syncAppointmentUrl(id);
+    },
+    [selectedAppointmentId, isDrawerDirty]
+  );
 
-  async function confirmDelete() {
-    if (!deleteTarget) return;
-    setUpdatingId(deleteTarget.id);
-    setErrorMsg(null);
-    try {
-      const res = await fetch(`/api/appointments/${deleteTarget.id}`, {
-        method: 'DELETE',
-      });
-      const json = await res.json();
-      if (!res.ok || json.error) {
-        setErrorMsg(json.error || 'Failed to delete appointment.');
+  const handleCloseDrawer = useCallback(() => {
+    setSelectedAppointmentId(null);
+    setPendingSwitchId(null);
+    setIsDrawerDirty(false);
+    syncAppointmentUrl(null);
+  }, []);
+
+  const handleConfirmSwitch = useCallback((targetId: string) => {
+    setPendingSwitchId(null);
+    setIsDrawerDirty(false);
+    setSelectedAppointmentId(targetId);
+    syncAppointmentUrl(targetId);
+  }, []);
+
+  const handleCancelSwitch = useCallback(() => {
+    setPendingSwitchId(null);
+  }, []);
+
+  const handleAppointmentUpdated = useCallback((updated: AppointmentRecord) => {
+    setItems((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
+  }, []);
+
+  const handleAppointmentDeleted = useCallback(
+    (deletedId: string) => {
+      const wasLastOnPage = items.length === 1 && items[0]?.id === deletedId && page > 1;
+      setSelectedAppointmentId(null);
+      setPendingSwitchId(null);
+      setIsDrawerDirty(false);
+      syncAppointmentUrl(null);
+      showToast('Appointment deleted.');
+
+      setItems((prev) => prev.filter((row) => row.id !== deletedId));
+      setTotal((prev) => Math.max(0, prev - 1));
+
+      if (wasLastOnPage) {
+        setPage((prev) => Math.max(1, prev - 1));
+      } else {
+        void fetchAppointments({ silent: true });
+      }
+    },
+    [items, page, showToast, fetchAppointments]
+  );
+
+  const handleRowClick = useCallback(
+    (e: React.MouseEvent<HTMLTableRowElement>, id: string) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('a, button, input, select, textarea, [data-no-row-click]')) {
         return;
       }
-      setDeleteTarget(null);
-      await fetchAppointments();
-    } catch {
-      setErrorMsg('Network error while deleting appointment.');
-    } finally {
-      setUpdatingId(null);
-    }
-  }
+      const selection = window.getSelection()?.toString();
+      if (selection && selection.trim().length > 0) {
+        return;
+      }
+      requestOpenAppointment(id);
+    },
+    [requestOpenAppointment]
+  );
+
+  const handleRowKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLTableRowElement>, id: string) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        requestOpenAppointment(id);
+      }
+    },
+    [requestOpenAppointment]
+  );
+
+  const initialSummary = useMemo(
+    () =>
+      selectedAppointmentId
+        ? items.find((row) => row.id === selectedAppointmentId) ?? null
+        : null,
+    [items, selectedAppointmentId]
+  );
 
   return (
     <div className="space-y-6">
@@ -136,7 +218,7 @@ export default function AdminAppointmentsPage() {
         </div>
         <button
           type="button"
-          onClick={fetchAppointments}
+          onClick={() => void fetchAppointments()}
           disabled={loading}
           className="btn-secondary text-xs"
         >
@@ -171,8 +253,8 @@ export default function AdminAppointmentsPage() {
         >
           <option value="all">All Statuses</option>
           {APPOINTMENT_STATUSES.map((s) => (
-            <option key={s} value={s} className="capitalize">
-              {s.replace('_', ' ')}
+            <option key={s} value={s}>
+              {formatStatusLabel(s)}
             </option>
           ))}
         </select>
@@ -197,6 +279,27 @@ export default function AdminAppointmentsPage() {
           className="clinical-input"
         />
       </div>
+
+      {toastMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
+        >
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-semantic-success" aria-hidden="true" />
+            {toastMsg}
+          </span>
+          <button
+            type="button"
+            onClick={() => setToastMsg(null)}
+            aria-label="Dismiss notification"
+            className="rounded p-1 text-emerald-700 hover:bg-emerald-100"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div
@@ -231,61 +334,73 @@ export default function AdminAppointmentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
-                {items.map((row) => (
-                  <tr key={row.id} className="align-top hover:bg-surface-soft/50">
-                    <td className="px-5 py-4">
-                      <p className="font-semibold text-ink-primary">{row.patient_name}</p>
-                      <p className="text-xs text-ink-secondary">{row.phone}</p>
-                      {row.email && <p className="text-xs text-slate-400">{row.email}</p>}
-                      {row.notes && (
-                        <p className="mt-1.5 max-w-xs rounded bg-surface-soft px-2 py-1 text-xs text-ink-secondary">
-                          {row.notes}
-                        </p>
-                      )}
-                    </td>
-                    <td className="px-5 py-4 text-xs font-medium text-ink-primary">
-                      {row.department_or_service}
-                    </td>
-                    <td className="px-5 py-4 text-xs">
-                      <p className="font-semibold text-ink-primary">{row.preferred_date}</p>
-                      <p className="text-ink-secondary">{row.preferred_time_slot}</p>
-                    </td>
-                    <td className="px-5 py-4">
-                      <code className="rounded bg-surface-soft px-2 py-0.5 text-[11px] text-ink-secondary">
-                        {row.source_page}
-                      </code>
-                    </td>
-                    <td className="px-5 py-4">
-                      <select
-                        value={row.status}
-                        disabled={updatingId === row.id}
-                        onChange={(e) =>
-                          handleStatusChange(row.id, e.target.value as AppointmentStatus)
-                        }
-                        aria-label={`Update status for ${row.patient_name}`}
-                        className={`rounded-full border px-2.5 py-1 text-xs font-semibold capitalize focus:outline-none focus:ring-2 focus:ring-brand-primary/30 ${
-                          STATUS_BADGES[row.status]
-                        }`}
-                      >
-                        {APPOINTMENT_STATUSES.map((s) => (
-                          <option key={s} value={s} className="bg-white text-ink-primary">
-                            {s.replace('_', ' ')}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="px-5 py-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(row)}
-                        aria-label={`Delete appointment for ${row.patient_name}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle text-slate-400 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-semantic-error"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {items.map((row) => {
+                  const isActive = selectedAppointmentId === row.id;
+                  return (
+                    <tr
+                      key={row.id}
+                      tabIndex={0}
+                      onClick={(e) => handleRowClick(e, row.id)}
+                      onKeyDown={(e) => handleRowKeyDown(e, row.id)}
+                      aria-selected={isActive}
+                      className={`cursor-pointer align-top transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-primary/40 ${
+                        isActive
+                          ? 'border-l-4 border-l-brand-primary bg-brand-primary-soft/75'
+                          : 'border-l-4 border-l-transparent hover:bg-brand-accent-soft'
+                      }`}
+                    >
+                      <td className="px-5 py-4">
+                        <p className="font-semibold text-ink-primary">{row.patient_name}</p>
+                        <p className="text-xs text-ink-secondary">{row.phone}</p>
+                        {row.email && <p className="text-xs text-slate-500">{row.email}</p>}
+                        {row.notes && (
+                          <p className="mt-1.5 max-w-xs truncate rounded bg-surface-soft px-2 py-1 text-xs text-ink-secondary">
+                            {row.notes}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-5 py-4 text-xs font-medium text-ink-primary">
+                        {row.department_or_service}
+                      </td>
+                      <td className="px-5 py-4 text-xs">
+                        <p className="font-semibold text-ink-primary">{row.preferred_date}</p>
+                        <p className="text-ink-secondary">{row.preferred_time_slot}</p>
+                      </td>
+                      <td className="px-5 py-4">
+                        <code className="rounded bg-surface-soft px-2 py-0.5 text-[11px] text-ink-secondary">
+                          {row.source_page}
+                        </code>
+                      </td>
+                      <td className="px-5 py-4">
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold ${
+                            APPOINTMENT_STATUS_BADGES[row.status]
+                          }`}
+                        >
+                          {formatStatusLabel(row.status)}
+                        </span>
+                      </td>
+                      <td className="px-5 py-4 text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            requestOpenAppointment(row.id);
+                          }}
+                          aria-label={`View details for ${row.patient_name}`}
+                          className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary focus:ring-offset-1 ${
+                            isActive
+                              ? 'border-brand-primary bg-brand-primary text-white hover:bg-brand-primary-hover'
+                              : 'border-brand-primary/40 bg-white text-brand-primary hover:border-brand-primary hover:bg-brand-primary-soft'
+                          }`}
+                        >
+                          <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>View</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -319,37 +434,18 @@ export default function AdminAppointmentsPage() {
         )}
       </div>
 
-      {/* Delete confirmation modal */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-border-subtle bg-white p-6 shadow-xl">
-            <h2 className="font-heading text-lg font-bold text-ink-primary">
-              Delete Appointment?
-            </h2>
-            <p className="mt-2 text-sm text-ink-secondary">
-              Remove appointment record for <strong>{deleteTarget.patient_name}</strong> (
-              {deleteTarget.preferred_date})? This cannot be undone.
-            </p>
-            <div className="mt-5 flex justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                className="btn-secondary text-xs"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={confirmDelete}
-                disabled={updatingId === deleteTarget.id}
-                className="inline-flex items-center justify-center rounded-lg bg-semantic-error px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
-              >
-                {updatingId === deleteTarget.id ? 'Deleting...' : 'Delete Record'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Right-hand slide-over detail drawer */}
+      <AppointmentDetailDrawer
+        appointmentId={selectedAppointmentId}
+        initialSummary={initialSummary}
+        onClose={handleCloseDrawer}
+        onUpdated={handleAppointmentUpdated}
+        onDeleted={handleAppointmentDeleted}
+        pendingSwitchId={pendingSwitchId}
+        onConfirmSwitch={handleConfirmSwitch}
+        onCancelSwitch={handleCancelSwitch}
+        onDirtyChange={setIsDrawerDirty}
+      />
     </div>
   );
 }

@@ -13,6 +13,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 
 const ROOT = process.cwd();
 const BASE_URL = process.env.BASE_URL || '';
@@ -41,7 +42,7 @@ console.log('=== 1. Static Guardrails & Schema Verification ===');
 try {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const allDeps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-  const forbidden = ['@supabase/supabase-js', '@supabase/ssr', 'prisma', '@prisma/client', 'drizzle-orm', 'typeorm', 'axios', 'redux', 'zustand', 'moment'];
+  const forbidden = ['@supabase/supabase-js', '@supabase/ssr', 'prisma', '@prisma/client', 'drizzle-orm', 'typeorm', 'axios', 'redux', 'zustand', 'moment', 'libphonenumber-js'];
   const found = forbidden.filter((f) => allDeps[f]);
   if (found.length === 0) {
     ok('package.json contains zero vendor-locked SDKs or ORMs');
@@ -123,6 +124,54 @@ for (const captchaFile of ['src/lib/captcha.ts', 'src/components/CaptchaWidget.t
   else fail(`CAPTCHA module missing`, captchaFile);
 }
 
+// Appointment detail drawer & contact utility static guardrails
+for (const drawerFile of ['src/lib/contact.ts', 'src/components/AppointmentDetailDrawer.tsx']) {
+  if (fs.existsSync(path.join(ROOT, drawerFile))) ok(`Feature module exists: ${drawerFile}`);
+  else fail(`Feature module missing`, drawerFile);
+}
+
+try {
+  const apptIdRoute = fs.readFileSync(
+    path.join(ROOT, 'src/app/api/appointments/[id]/route.ts'),
+    'utf8'
+  );
+  if (/export\s+async\s+function\s+GET\s*\(/.test(apptIdRoute)) {
+    ok('src/app/api/appointments/[id]/route.ts exports GET handler');
+  } else {
+    fail('GET handler missing', 'src/app/api/appointments/[id]/route.ts');
+  }
+  if (apptIdRoute.includes('WHERE id = $1') && apptIdRoute.includes("no-store")) {
+    ok('GET /api/appointments/[id] uses parameterized SQL and Cache-Control: no-store');
+  } else {
+    fail('GET /api/appointments/[id] hygiene', 'Expected WHERE id = $1 and no-store header');
+  }
+} catch (e) {
+  fail('appointments/[id]/route.ts read', e.message);
+}
+
+try {
+  const openapi = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/openapi.json'), 'utf8'));
+  const getSpec = openapi?.paths?.['/api/appointments/{id}']?.get;
+  if (getSpec && getSpec.responses?.['200'] && getSpec.responses?.['400'] && getSpec.responses?.['401'] && getSpec.responses?.['403'] && getSpec.responses?.['404'] && getSpec.responses?.['500']) {
+    ok('docs/openapi.json documents GET /api/appointments/{id} with full status codes');
+  } else {
+    fail('docs/openapi.json GET /api/appointments/{id}', 'Missing path or expected status responses');
+  }
+} catch (e) {
+  fail('docs/openapi.json parse', e.message);
+}
+
+try {
+  const schemaSql = fs.readFileSync(path.join(ROOT, 'db/schema.sql'), 'utf8');
+  if (!/outreach/i.test(schemaSql)) {
+    ok('db/schema.sql remains schema-free (no outreach table/columns)');
+  } else {
+    fail('db/schema.sql outreach check', 'Unexpected outreach DDL found');
+  }
+} catch (e) {
+  fail('db/schema.sql outreach read', e.message);
+}
+
 // Check no raw SQL string concatenation with req/body vars
 for (const r of requiredRoutes) {
   const code = fs.readFileSync(path.join(ROOT, r), 'utf8');
@@ -131,6 +180,124 @@ for (const r of requiredRoutes) {
   }
 }
 ok('Parameterized SQL check passed across API routes');
+
+console.log('\n=== 1b. Unit Assertions: src/lib/contact.ts ===');
+try {
+  const contactSource = fs.readFileSync(path.join(ROOT, 'src/lib/contact.ts'), 'utf8');
+  const transpiled = ts.transpileModule(contactSource, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+  });
+  const modUrl = `data:text/javascript;base64,${Buffer.from(transpiled.outputText, 'utf8').toString('base64')}`;
+  const contact = await import(modUrl);
+
+  const ind10 = contact.normalizePhoneNumber('98401 23456');
+  if (ind10.isValid && ind10.e164 === '+919840123456' && ind10.waDigits === '919840123456' && ind10.display === '+91 98401 23456' && ind10.isIndian) {
+    ok('normalizePhoneNumber normalizes 10-digit Indian number to +91');
+  } else fail('normalizePhoneNumber 10-digit', JSON.stringify(ind10));
+
+  const indZero = contact.normalizePhoneNumber('09840123456');
+  if (indZero.isValid && indZero.e164 === '+919840123456' && indZero.waDigits === '919840123456' && indZero.isIndian) {
+    ok('normalizePhoneNumber strips leading 0 for 11-digit Indian number');
+  } else fail('normalizePhoneNumber leading 0', JSON.stringify(indZero));
+
+  const ind91 = contact.normalizePhoneNumber('919840123456');
+  const indPlus91 = contact.normalizePhoneNumber('+91 98401-23456');
+  const ind0091 = contact.normalizePhoneNumber('0091 98401 23456');
+  if (ind91.e164 === '+919840123456' && indPlus91.e164 === '+919840123456' && ind0091.e164 === '+919840123456') {
+    ok('normalizePhoneNumber handles 91, +91, and 0091 prefixes consistently');
+  } else fail('normalizePhoneNumber 91 variants', JSON.stringify({ ind91, indPlus91, ind0091 }));
+
+  const intlUk = contact.normalizePhoneNumber('+447700900123');
+  if (intlUk.isValid && intlUk.e164 === '+447700900123' && intlUk.waDigits === '447700900123' && !intlUk.isIndian && intlUk.display === '+447700900123') {
+    ok('normalizePhoneNumber preserves explicit international +44 number');
+  } else fail('normalizePhoneNumber intl +44', JSON.stringify(intlUk));
+
+  const badEmpty = contact.normalizePhoneNumber('');
+  const badShort = contact.normalizePhoneNumber('12345');
+  const badLong = contact.normalizePhoneNumber('1234567890123456');
+  const badChars = contact.normalizePhoneNumber('98401-CALL');
+  const badPlus91 = contact.normalizePhoneNumber('+9198401');
+  if (!badEmpty.isValid && badEmpty.display === 'Not provided' && !badShort.isValid && !badLong.isValid && !badChars.isValid && !badPlus91.isValid && badShort.telHref === null && badShort.waDigits === null) {
+    ok('normalizePhoneNumber rejects empty and malformed phone numbers cleanly');
+  } else fail('normalizePhoneNumber invalid', JSON.stringify({ badEmpty, badShort, badLong, badChars, badPlus91 }));
+
+  if (contact.formatAppointmentDate('2026-12-29') === '29 Dec 2026' && contact.formatAppointmentDate('2026-01-01') === '1 Jan 2026') {
+    ok('formatAppointmentDate formats YYYY-MM-DD without UTC drift');
+  } else fail('formatAppointmentDate', `${contact.formatAppointmentDate('2026-12-29')} / ${contact.formatAppointmentDate('2026-01-01')}`);
+
+  if (contact.formatStatusLabel('no_show') === 'No Show' && contact.formatStatusLabel('confirmed') === 'Confirmed') {
+    ok('formatStatusLabel maps appointment status keys to readable labels');
+  } else fail('formatStatusLabel', contact.formatStatusLabel('no_show'));
+
+  const fullMsg = contact.buildAppointmentWhatsAppMessage({
+    patient_name: 'Ravi Kumar',
+    phone: '9840123456',
+    department_or_service: 'Hernia Consultation',
+    doctor_name: 'Dr. P.K. Asokan',
+    preferred_date: '2026-12-29',
+    preferred_time_slot: 'Morning: 9:30 AM – 10:30 AM',
+    status: 'confirmed',
+  });
+  const minimalMsg = contact.buildAppointmentWhatsAppMessage({
+    patient_name: 'Meena',
+    phone: '9840123456',
+    department_or_service: 'Follow-up',
+    doctor_name: '   ',
+    preferred_date: '2026-12-29',
+    preferred_time_slot: '',
+    status: 'no_show',
+  });
+  if (
+    fullMsg === 'Hello Ravi Kumar, this is Akhil Clinic (Anna Nagar East). We are reaching out regarding your Hernia Consultation appointment with Dr. P.K. Asokan scheduled for 29 Dec 2026 (Morning: 9:30 AM – 10:30 AM). Current status: Confirmed. Please let us know if you have any questions.' &&
+    minimalMsg === 'Hello Meena, this is Akhil Clinic (Anna Nagar East). We are reaching out regarding your Follow-up appointment scheduled for 29 Dec 2026. Current status: No Show. Please let us know if you have any questions.'
+  ) {
+    ok('buildAppointmentWhatsAppMessage formats full template and omits blank doctor/slot');
+  } else fail('buildAppointmentWhatsAppMessage', JSON.stringify({ fullMsg, minimalMsg }));
+
+  const desktopLinks = contact.buildOutreachLinks(
+    {
+      patient_name: 'Ravi',
+      phone: '98401 23456',
+      email: 'ravi@example.com',
+      department_or_service: 'General',
+      doctor_name: 'Dr. P.K. Asokan',
+      preferred_date: '2026-12-29',
+      preferred_time_slot: 'Morning: 9:30 AM – 10:30 AM',
+      status: 'pending',
+    },
+    false
+  );
+  const mobileLinks = contact.buildOutreachLinks(
+    {
+      patient_name: 'Ravi',
+      phone: '98401 23456',
+      email: null,
+      department_or_service: 'General',
+      doctor_name: null,
+      preferred_date: '2026-12-29',
+      preferred_time_slot: '',
+      status: 'pending',
+    },
+    true
+  );
+  if (
+    desktopLinks.telHref === 'tel:+919840123456' &&
+    desktopLinks.mailtoHref === 'mailto:ravi@example.com' &&
+    desktopLinks.waChatHref.startsWith('https://wa.me/919840123456?text=') &&
+    desktopLinks.waCallHref === 'https://wa.me/919840123456' &&
+    mobileLinks.mailtoHref === null &&
+    mobileLinks.waChatHref.startsWith('whatsapp://send?phone=919840123456&text=') &&
+    mobileLinks.waCallHref === 'whatsapp://send?phone=919840123456' &&
+    mobileLinks.waCallWebHref === 'https://wa.me/919840123456'
+  ) {
+    ok('buildOutreachLinks generates desktop wa.me and mobile whatsapp:// URLs with fallbacks');
+  } else fail('buildOutreachLinks', JSON.stringify({ desktopLinks, mobileLinks }));
+} catch (e) {
+  fail('src/lib/contact.ts unit tests', e.message);
+}
 
 // Optional live HTTP E2E suite
 if (BASE_URL) {
@@ -151,13 +318,17 @@ if (BASE_URL) {
     const setCookie = res.headers.get('set-cookie');
     if (setCookie) cookie = setCookie.split(';')[0];
     const json = await res.json().catch(() => ({}));
-    return { status: res.status, json };
+    return { status: res.status, headers: res.headers, json };
   };
 
   // Unauth checks
   const unauthAppt = await reqJson('/api/appointments');
   if (unauthAppt.status === 401) ok('GET /api/appointments rejects unauthenticated (401)');
   else fail('GET /api/appointments unauth', `Expected 401, got ${unauthAppt.status}`);
+
+  const unauthApptDetail = await reqJson('/api/appointments/00000000-0000-0000-0000-000000000000');
+  if (unauthApptDetail.status === 401) ok('GET /api/appointments/[id] rejects unauthenticated (401)');
+  else fail('GET /api/appointments/[id] unauth', `Expected 401, got ${unauthApptDetail.status}`);
 
   const unauthMe = await reqJson('/api/admin/me');
   if (unauthMe.status === 401) ok('GET /api/admin/me rejects unauthenticated (401)');
@@ -263,6 +434,24 @@ if (BASE_URL) {
     if (apptCreate.status === 201) {
       const apptId = apptCreate.json.data.id;
       ok(`POST /api/appointments (admin session, no captchaToken) creates record (201) id=${apptId}`);
+
+      const invalidDetail = await reqJson('/api/appointments/not-a-valid-uuid');
+      if (invalidDetail.status === 400) ok('GET /api/appointments/[id] rejects invalid UUID (400)');
+      else fail('GET /api/appointments/[id] invalid UUID', `Expected 400, got ${invalidDetail.status}`);
+
+      const missingDetail = await reqJson('/api/appointments/00000000-0000-0000-0000-000000000000');
+      if (missingDetail.status === 404) ok('GET /api/appointments/[id] returns 404 for unknown UUID');
+      else fail('GET /api/appointments/[id] missing UUID', `Expected 404, got ${missingDetail.status}`);
+
+      const detailRes = await reqJson(`/api/appointments/${apptId}`);
+      if (
+        detailRes.status === 200 &&
+        detailRes.json?.data?.id === apptId &&
+        detailRes.json?.data?.patient_name === 'Verify Patient' &&
+        (detailRes.headers.get('cache-control') || '').includes('no-store')
+      ) {
+        ok('GET /api/appointments/[id] returns fresh appointment record with no-store (200)');
+      } else fail('GET /api/appointments/[id] valid ID', `${detailRes.status} ${JSON.stringify(detailRes.json)}`);
 
       const patchRes = await reqJson(`/api/appointments/${apptId}`, {
         method: 'PATCH',
