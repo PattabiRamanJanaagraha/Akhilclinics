@@ -146,3 +146,47 @@ The original `/gallery` page had **0 uploaded photos**, and `/blog` + `/our-expe
    - Original `/gallery` contained no real clinic interior photos; illustrative Unsplash images are clearly labeled.
    - Original site explicitly states Sunday and holiday timings are unconfirmed; revamp preserves that exact caveat without inventing hours.
    - No fake testimonials, awards, or additional doctors were invented.
+
+---
+
+## 6. Cloudflare Turnstile CAPTCHA Integration Verification (2026-12-29)
+
+### Scope & Files Changed
+- **Created:**
+  - `src/lib/captcha.ts` — zero-dependency server-side Turnstile `siteverify` verifier (`fetch` + `AbortSignal.timeout(5000)`, max token length `2048`, fail-closed `503`/`400`/`403`, cross-form `action` & `TURNSTILE_ALLOWED_HOSTNAMES` hardening for non-dummy secrets, `isDummyTestSecret`, `getClientIp`, `extractCaptchaToken`, one-time production dummy-key warning).
+  - `src/components/CaptchaWidget.tsx` — zero-dependency `'use client'` explicit-render Turnstile widget (`https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit`), module-level singleton script loader, light theme, `size: 'flexible'` responsive container (`min-h-[65px]`, `overflow-hidden`), Strict Mode cleanup (`window.turnstile.remove`), reset handling via `resetTrigger`, accessible `role="alert"` error banner with manual **Retry check** button.
+  - `.env.local` *(gitignored)* — configured with Cloudflare official dummy test keys (`1x00000000000000000000AA` / `1x0000000000000000000000000000000AA`) for local development & verification.
+- **Modified:**
+  - `.env.example` — appended `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, and optional `TURNSTILE_ALLOWED_HOSTNAMES`.
+  - `src/app/api/admin/login/route.ts` — verifies Turnstile (`action: admin_login`) before querying `admin_users` or calling `crypto.scryptSync`.
+  - `src/app/admin/login/page.tsx` — embeds `<CaptchaWidget action="admin_login" />`, sends `captchaToken`, disables submit until verified, and resets single-use token on every failure.
+  - `src/app/api/appointments/route.ts` — verifies Turnstile (`action: book_appointment`) on unauthenticated `POST` requests while bypassing CAPTCHA for requests with a valid signed `akhil_admin_session` cookie (preserving one-click inquiry conversion from `/admin/inquiries`).
+  - `src/components/AppointmentForm.tsx` — embeds `<CaptchaWidget action="book_appointment" />`, sends `captchaToken`, blocks submission until verified, and resets token in `finally` (both success and error).
+  - `docs/openapi.json` — documented `captchaToken` (and `cf-turnstile-response` alias) plus `400` / `403` / `503` responses on `POST /api/admin/login` and `POST /api/appointments`.
+  - `scripts/verify-api.mjs` — added CAPTCHA module existence checks, negative `400` tests (missing `captchaToken` on login & unauth appointment), public booking test with dummy token, and authenticated admin bypass test (no `captchaToken`).
+  - `README.md` — documented Turnstile env vars, Cloudflare dashboard hostname configuration, and mandatory Vercel redeploy after changing `NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
+- **Untouched:** `package.json`, `package-lock.json` (zero new dependencies), `db/schema.sql`, `POST /api/inquiries` (out of scope), `next.config.ts` and `src/middleware.ts` (no CSP header currently configured).
+
+### Test Results
+
+| Check | Result | Exact Status / Details |
+| --- | --- | --- |
+| `npx tsc --noEmit` | **PASS** | Exit `0` (0 TypeScript errors) |
+| `npm run build` | **PASS** | Exit `0`, 42/42 static pages generated (`/book-now`, `/our-expertise/*`, `/admin/login` clean) |
+| `docs/openapi.json` parse & live `/api/openapi.json` | **PASS** | Valid JSON; `captchaToken` present on `LoginRequest` and `CreateAppointmentRequest` |
+| `src/lib/captcha.ts` unit & live Cloudflare `siteverify` tests | **PASS (10/10)** | Missing secret → `503`; empty token → `400`; >2048 token → `400`; official `1x` dummy secret → `200`; `2x` always-fail secret → `403`; `3x` spent-token secret → `403` (`timeout-or-duplicate` message); non-dummy action mismatch → `403`; non-dummy disallowed hostname → `403`; matching action + hostname → `200`; unreachable `siteverify` → `503` |
+| `scripts/verify-api.mjs` (live server `localhost:3012`) | **PASS (28/28)** | Unauth `GET /api/appointments` → `401`; unauth `GET /api/admin/me` → `401`; missing setup secret `POST /api/admin/users` → `403`; missing `captchaToken` on `POST /api/admin/login` → `400`; missing `captchaToken` on unauth `POST /api/appointments` → `400` |
+| Live route & payload validation probes (`localhost:3012`) | **PASS** | `/admin/login`, `/book-now`, `/our-expertise/piles`, `/our-expertise/piles/laser-piles-treatment`, `/api-docs` → `HTTP 200`; malformed JSON login → `400`; valid dummy token passes CAPTCHA gate to field validation (`400`) on both `captchaToken` and `cf-turnstile-response`; oversized token (>2048) → `400` |
+| Client bundle secret-leak scan (`.next/static`) | **PASS** | `0` occurrences of `TURNSTILE_SECRET_KEY` or any dummy secret (`1x`/`2x`/`3x`); public site key and official `api.js?render=explicit` URL present only in client chunks |
+| CSP / Middleware check | **PASS (N/A)** | Neither `next.config.ts` nor `src/middleware.ts` sets a `Content-Security-Policy` header; left unchanged per instructions to avoid brittle CSP rules |
+
+### Notes & Limitations
+- **Authenticated DB write tests skipped:** `ADMIN_SETUP_SECRET` was not passed to avoid mutating any external database; full authenticated admin `POST /api/appointments` (bypass) and login CRUD tests are wired into `scripts/verify-api.mjs` and can be run with `BASE_URL` and `ADMIN_SETUP_SECRET` against a test/local database.
+- **Browser visual verification (`1440px` / `390px`):** Not executed automatically via headless Chrome in this session; `CaptchaWidget` uses `size: 'flexible'`, `min-h-[65px]`, `w-full max-w-full overflow-hidden`, and Strict Mode `remove()` cleanup. Verify visually in Chrome on `/admin/login` and `/book-now` at `1440px` and `390px` viewports.
+- **Transient build note:** The first `npm run build` hit a transient `next/font/google` error inside `node_modules/next/dist/compiled/@next/font/dist/google/loader.js`; retrying immediately succeeded cleanly (`42/42` pages).
+
+### Required Vercel Environment Variables (Production)
+Set these in **Vercel Project Settings → Environment Variables**, then **redeploy** (required because `NEXT_PUBLIC_*` is bundled at build time):
+- `NEXT_PUBLIC_TURNSTILE_SITE_KEY` = live production Turnstile **Site Key** (widget hostnames: `akhilclinics.com`, `www.akhilclinics.com`, Vercel domain — exclude `localhost`)
+- `TURNSTILE_SECRET_KEY` = live production Turnstile **Secret Key** (never prefix with `NEXT_PUBLIC_`)
+- `TURNSTILE_ALLOWED_HOSTNAMES` = `akhilclinics.com,www.akhilclinics.com` *(optional recommended hardening)*

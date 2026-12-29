@@ -7,6 +7,12 @@ import {
   verifyPassword,
 } from '@/lib/auth';
 import { apiError, apiSuccess, handleDatabaseError } from '@/lib/api-response';
+import {
+  CAPTCHA_ACTIONS,
+  extractCaptchaToken,
+  getClientIp,
+  verifyCaptchaToken,
+} from '@/lib/captcha';
 import { cleanString, isValidEmail } from '@/lib/validation';
 
 export const runtime = 'nodejs';
@@ -15,9 +21,26 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
-    body = (await req.json()) as Record<string, unknown>;
+    const parsed = (await req.json()) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return apiError('Invalid JSON request body.', 400);
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
     return apiError('Invalid JSON request body.', 400);
+  }
+
+  // Verify CAPTCHA before querying admin_users or running scrypt hashing
+  const captcha = await verifyCaptchaToken({
+    token: extractCaptchaToken(body),
+    expectedAction: CAPTCHA_ACTIONS.ADMIN_LOGIN,
+    remoteIp: getClientIp(req),
+  });
+  if (!captcha.ok) {
+    return apiError(
+      captcha.error || 'Security verification failed. Please complete the check again.',
+      captcha.statusCode
+    );
   }
 
   const email = cleanString(body.email, 255).toLowerCase();

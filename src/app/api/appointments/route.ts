@@ -3,6 +3,12 @@ import { query } from '@/lib/db';
 import { getAdminSessionFromRequest } from '@/lib/auth';
 import { apiError, apiSuccess, handleDatabaseError } from '@/lib/api-response';
 import {
+  CAPTCHA_ACTIONS,
+  extractCaptchaToken,
+  getClientIp,
+  verifyCaptchaToken,
+} from '@/lib/captcha';
+import {
   cleanString,
   isAppointmentStatus,
   isValidDate,
@@ -16,9 +22,30 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
-    body = (await req.json()) as Record<string, unknown>;
+    const parsed = (await req.json()) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return apiError('Invalid JSON request body.', 400);
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
     return apiError('Invalid JSON request body.', 400);
+  }
+
+  // Authenticated admin sessions (e.g. one-click inquiry conversion) bypass public CAPTCHA.
+  // Never trust client-supplied headers or flags — verify the signed HttpOnly session cookie.
+  const adminSession = getAdminSessionFromRequest(req);
+  if (!adminSession) {
+    const captcha = await verifyCaptchaToken({
+      token: extractCaptchaToken(body),
+      expectedAction: CAPTCHA_ACTIONS.BOOK_APPOINTMENT,
+      remoteIp: getClientIp(req),
+    });
+    if (!captcha.ok) {
+      return apiError(
+        captcha.error || 'Security verification failed. Please complete the check again.',
+        captcha.statusCode
+      );
+    }
   }
 
   const patientName = cleanString(body.patient_name, 150);

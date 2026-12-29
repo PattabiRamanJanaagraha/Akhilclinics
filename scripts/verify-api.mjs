@@ -17,6 +17,10 @@ import path from 'node:path';
 const ROOT = process.cwd();
 const BASE_URL = process.env.BASE_URL || '';
 const SETUP_SECRET = process.env.ADMIN_SETUP_SECRET || '';
+// Note: Dummy tokens only pass against Cloudflare's official test secret key
+// (1x0000000000000000000000000000000AA). Running live tests against a server
+// configured with production secret keys requires real browser-solved tokens.
+const TEST_CAPTCHA_TOKEN = process.env.TEST_CAPTCHA_TOKEN || 'XXXX.DUMMY.TOKEN.XXXX';
 
 let passed = 0;
 let failed = 0;
@@ -114,6 +118,11 @@ for (const r of requiredRoutes) {
   else fail(`Route missing`, r);
 }
 
+for (const captchaFile of ['src/lib/captcha.ts', 'src/components/CaptchaWidget.tsx']) {
+  if (fs.existsSync(path.join(ROOT, captchaFile))) ok(`CAPTCHA module exists: ${captchaFile}`);
+  else fail(`CAPTCHA module missing`, captchaFile);
+}
+
 // Check no raw SQL string concatenation with req/body vars
 for (const r of requiredRoutes) {
   const code = fs.readFileSync(path.join(ROOT, r), 'utf8');
@@ -161,6 +170,34 @@ if (BASE_URL) {
   if (unauthUser.status === 403) ok('POST /api/admin/users rejects missing setup secret (403)');
   else fail('POST /api/admin/users missing secret', `Expected 403, got ${unauthUser.status}`);
 
+  // CAPTCHA negative checks (unauthenticated)
+  const loginNoCaptcha = await reqJson('/api/admin/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: testEmail, password: testPassword }),
+  });
+  if (loginNoCaptcha.status === 400) {
+    ok('POST /api/admin/login rejects missing captchaToken (400)');
+  } else {
+    fail('POST /api/admin/login missing captchaToken', `Expected 400, got ${loginNoCaptcha.status} (${JSON.stringify(loginNoCaptcha.json)})`);
+  }
+
+  const apptNoCaptcha = await reqJson('/api/appointments', {
+    method: 'POST',
+    body: JSON.stringify({
+      patient_name: 'No Captcha Patient',
+      phone: '+919876543210',
+      department_or_service: 'General Surgical Consultation',
+      preferred_date: new Date().toISOString().slice(0, 10),
+      preferred_time_slot: 'Morning: 9:30 AM – 10:30 AM',
+      source_page: '/book-now',
+    }),
+  });
+  if (apptNoCaptcha.status === 400) {
+    ok('POST /api/appointments (unauthenticated) rejects missing captchaToken (400)');
+  } else {
+    fail('POST /api/appointments missing captchaToken', `Expected 400, got ${apptNoCaptcha.status} (${JSON.stringify(apptNoCaptcha.json)})`);
+  }
+
   if (SETUP_SECRET) {
     const createdAdmin = await reqJson('/api/admin/users', {
       method: 'POST',
@@ -175,15 +212,43 @@ if (BASE_URL) {
 
     const loginRes = await reqJson('/api/admin/login', {
       method: 'POST',
-      body: JSON.stringify({ email: testEmail, password: testPassword }),
+      body: JSON.stringify({
+        email: testEmail,
+        password: testPassword,
+        captchaToken: TEST_CAPTCHA_TOKEN,
+      }),
     });
-    if (loginRes.status === 200) ok('POST /api/admin/login succeeds (200) and sets cookie');
+    if (loginRes.status === 200) ok('POST /api/admin/login succeeds with captchaToken (200) and sets cookie');
     else fail('POST /api/admin/login', JSON.stringify(loginRes));
 
     const meRes = await reqJson('/api/admin/me');
     if (meRes.status === 200) ok('GET /api/admin/me validates session (200)');
     else fail('GET /api/admin/me', JSON.stringify(meRes));
 
+    // Public (unauthenticated) booking with dummy captchaToken
+    const publicApptRes = await fetch(`${BASE_URL}/api/appointments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        patient_name: 'Verify Public Patient',
+        phone: '+919876543219',
+        department_or_service: 'General Surgical Consultation',
+        preferred_date: new Date().toISOString().slice(0, 10),
+        preferred_time_slot: 'Morning: 9:30 AM – 10:30 AM',
+        source_page: '/book-now',
+        captchaToken: TEST_CAPTCHA_TOKEN,
+      }),
+    });
+    const publicApptJson = await publicApptRes.json().catch(() => ({}));
+    if (publicApptRes.status === 201) {
+      const pubId = publicApptJson.data.id;
+      ok(`POST /api/appointments (unauthenticated + captchaToken) creates record (201) id=${pubId}`);
+      await reqJson(`/api/appointments/${pubId}`, { method: 'DELETE' });
+    } else {
+      fail('POST /api/appointments (public + captchaToken)', `${publicApptRes.status} ${JSON.stringify(publicApptJson)}`);
+    }
+
+    // Authenticated admin booking WITHOUT captchaToken (inquiry conversion compatibility)
     const apptCreate = await reqJson('/api/appointments', {
       method: 'POST',
       body: JSON.stringify({
@@ -197,7 +262,7 @@ if (BASE_URL) {
     });
     if (apptCreate.status === 201) {
       const apptId = apptCreate.json.data.id;
-      ok(`POST /api/appointments creates record (201) id=${apptId}`);
+      ok(`POST /api/appointments (admin session, no captchaToken) creates record (201) id=${apptId}`);
 
       const patchRes = await reqJson(`/api/appointments/${apptId}`, {
         method: 'PATCH',

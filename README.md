@@ -166,6 +166,18 @@ Defined in [`.env.example`](.env.example):
 | `DB_SSL` | Optional | `true` for managed TLS PostgreSQL (Supabase / AWS RDS), `false` for local Postgres. Auto-detected if omitted. |
 | `AUTH_SESSION_SECRET` | Yes (for auth) | Strong secret (minimum 16 chars; 32+ random bytes recommended) for HMAC-SHA256 session signing. |
 | `ADMIN_SETUP_SECRET` | Yes (for provisioning) | Secret required in the `x-admin-setup-secret` header when creating admin users without an active admin session. |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Yes (for forms) | Cloudflare Turnstile public site key bundled at build time (`1x00000000000000000000AA` for local/CI testing). |
+| `TURNSTILE_SECRET_KEY` | Yes (for APIs) | Server-only Cloudflare Turnstile secret key used by `src/lib/captcha.ts` (`1x0000000000000000000000000000000AA` for local/CI testing). Never prefix with `NEXT_PUBLIC_`. |
+| `TURNSTILE_ALLOWED_HOSTNAMES` | Optional | Comma-separated lowercase hostname allowlist enforced in production with non-test keys (e.g. `akhilclinics.com,www.akhilclinics.com`). |
+
+### Cloudflare Turnstile Setup
+
+- Create two Turnstile widgets in the Cloudflare dashboard:
+  - **Development / CI widget:** add `localhost` (or use Cloudflare's official dummy test keys from `.env.example`).
+  - **Production widget:** add `akhilclinics.com`, `www.akhilclinics.com`, and your Vercel domain (do **not** add `localhost` to the production widget).
+- Production secret keys reject dummy tokens, and dummy test secret keys reject real tokens.
+- Because `NEXT_PUBLIC_TURNSTILE_SITE_KEY` is bundled at build time in Next.js, **always redeploy Vercel** after adding or changing it.
+- Authenticated admin sessions calling `POST /api/appointments` (e.g. one-click inquiry conversion from `/admin/inquiries`) bypass CAPTCHA; `POST /api/admin/login` and unauthenticated `POST /api/appointments` always require a verified token.
 
 Generate strong secrets using Node.js:
 
@@ -300,7 +312,7 @@ See [`docs/VERIFICATION_REPORT.md`](docs/VERIFICATION_REPORT.md) for the complet
 ## Deployment (Vercel + PostgreSQL)
 
 1. Push the repository to your Git provider and import it into **Vercel**.
-2. Set environment variables in Vercel Project Settings: `DATABASE_URL`, `DB_SSL=true`, `AUTH_SESSION_SECRET`, and `ADMIN_SETUP_SECRET`.
+2. Set environment variables in Vercel Project Settings: `DATABASE_URL`, `DB_SSL=true`, `AUTH_SESSION_SECRET`, `ADMIN_SETUP_SECRET`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, and optionally `TURNSTILE_ALLOWED_HOSTNAMES`. Redeploy after changing `NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
 3. Apply `db/schema.sql` against your production PostgreSQL database (Supabase or AWS RDS).
 4. Configure custom domain DNS:
    - `akhilclinics.com` → Vercel apex `A` record (`76.76.21.21`)
