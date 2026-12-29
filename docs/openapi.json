@@ -94,10 +94,16 @@
       },
       "LoginRequest": {
         "type": "object",
-        "required": ["email", "password"],
+        "required": ["email", "password", "captchaToken"],
         "properties": {
           "email": { "type": "string", "format": "email", "example": "admin@akhilclinics.com" },
-          "password": { "type": "string", "format": "password", "example": "StrongClinicPass!2026" }
+          "password": { "type": "string", "format": "password", "example": "StrongClinicPass!2026" },
+          "captchaToken": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Cloudflare Turnstile response token (action: `admin_login`). Always required on login. The alias field `cf-turnstile-response` is also accepted.",
+            "example": "XXXX.DUMMY.TOKEN.XXXX"
+          }
         }
       },
       "Appointment": {
@@ -130,7 +136,13 @@
           "preferred_date": { "type": "string", "format": "date", "example": "2026-12-26" },
           "preferred_time_slot": { "type": "string", "maxLength": 50, "example": "Morning: 9:30 AM – 10:30 AM" },
           "source_page": { "type": "string", "maxLength": 255, "default": "/book-now" },
-          "notes": { "type": "string", "maxLength": 2000, "example": "First visit, bringing prior ultrasound report." }
+          "notes": { "type": "string", "maxLength": 2000, "example": "First visit, bringing prior ultrasound report." },
+          "captchaToken": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Cloudflare Turnstile response token (action: `book_appointment`). Required for unauthenticated public submissions; bypassed when a valid signed admin session cookie is present (e.g. one-click inquiry conversion). The alias field `cf-turnstile-response` is also accepted.",
+            "example": "XXXX.DUMMY.TOKEN.XXXX"
+          }
         }
       },
       "UpdateAppointmentRequest": {
@@ -275,7 +287,7 @@
       "post": {
         "tags": ["Admin Auth"],
         "summary": "Authenticate admin and set session cookie",
-        "description": "Verifies credentials with `crypto.scryptSync` + `crypto.timingSafeEqual` and checks `is_active = true`. Sets `HttpOnly` cookie `akhil_admin_session` (8h TTL).",
+        "description": "Verifies the Cloudflare Turnstile token (`action: admin_login`, accepts `captchaToken` or `cf-turnstile-response`) **before** querying `admin_users` or running `crypto.scryptSync`. Then verifies credentials with `crypto.scryptSync` + `crypto.timingSafeEqual` and checks `is_active = true`. Sets `HttpOnly` cookie `akhil_admin_session` (8h TTL).",
         "requestBody": {
           "required": true,
           "content": {
@@ -306,9 +318,10 @@
               }
             }
           },
-          "400": { "description": "Missing email or password", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "400": { "description": "Missing email/password, malformed JSON, or missing/oversized CAPTCHA token", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
           "401": { "description": "Invalid credentials", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
-          "403": { "description": "Account deactivated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+          "403": { "description": "Account deactivated, or CAPTCHA failed / expired / action or hostname mismatch", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "503": { "description": "CAPTCHA verification service not configured or unreachable", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
         }
       }
     },
@@ -367,7 +380,8 @@
     "/api/appointments": {
       "post": {
         "tags": ["Appointments"],
-        "summary": "Create appointment request (Public)",
+        "summary": "Create appointment request (Public or Admin)",
+        "description": "For unauthenticated public submissions, a valid Cloudflare Turnstile token (`captchaToken` or `cf-turnstile-response`, `action: book_appointment`) is **required** and verified before database writes. Requests carrying a valid signed `akhil_admin_session` cookie (such as one-click inquiry conversion from `/admin/inquiries`) bypass CAPTCHA.",
         "requestBody": {
           "required": true,
           "content": {
@@ -392,8 +406,10 @@
               }
             }
           },
-          "400": { "description": "Validation error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
-          "500": { "description": "Database error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+          "400": { "description": "Validation error or missing/oversized CAPTCHA token (unauthenticated requests)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "403": { "description": "CAPTCHA failed / expired / action or hostname mismatch", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "500": { "description": "Database error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "503": { "description": "CAPTCHA verification service not configured or unreachable", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
         }
       },
       "get": {

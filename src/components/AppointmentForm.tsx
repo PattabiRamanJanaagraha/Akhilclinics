@@ -1,7 +1,8 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useCallback, useState } from 'react';
 import { CheckCircle2, Loader2 } from 'lucide-react';
+import { CaptchaWidget } from '@/components/CaptchaWidget';
 import { CLINIC, SERVICE_DROPDOWN_OPTIONS } from '@/data/site-content';
 
 interface AppointmentFormProps {
@@ -24,6 +25,8 @@ export function AppointmentForm({
   const [preferredDate, setPreferredDate] = useState(today);
   const [timeSlot, setTimeSlot] = useState(CLINIC.timeSlots[0]);
   const [notes, setNotes] = useState('');
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaResetTrigger, setCaptchaResetTrigger] = useState(0);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -34,6 +37,15 @@ export function AppointmentForm({
     preferred_time_slot: string;
     department_or_service: string;
   } | null>(null);
+
+  const handleCaptchaVerify = useCallback((token: string) => {
+    setCaptchaToken(token);
+  }, []);
+
+  const resetCaptcha = useCallback(() => {
+    setCaptchaToken('');
+    setCaptchaResetTrigger((n) => n + 1);
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -53,6 +65,10 @@ export function AppointmentForm({
       setErrorMsg('Please select a preferred visit date.');
       return;
     }
+    if (!captchaToken) {
+      setErrorMsg('Please complete the security verification before submitting.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -69,6 +85,7 @@ export function AppointmentForm({
           preferred_time_slot: timeSlot,
           source_page: sourcePage,
           notes: notes.trim() || undefined,
+          captchaToken,
         }),
       });
 
@@ -88,6 +105,7 @@ export function AppointmentForm({
         'Network error while submitting your booking request. Please try again or call +91 94434 61752.'
       );
     } finally {
+      resetCaptcha();
       setSubmitting(false);
     }
   }
@@ -288,7 +306,19 @@ export function AppointmentForm({
         </div>
       </div>
 
-      <button type="submit" disabled={submitting} className="btn-primary mt-5 w-full">
+      <div className="mt-5">
+        <CaptchaWidget
+          action="book_appointment"
+          onVerify={handleCaptchaVerify}
+          resetTrigger={captchaResetTrigger}
+        />
+      </div>
+
+      <button
+        type="submit"
+        disabled={submitting || !captchaToken}
+        className="btn-primary mt-4 w-full disabled:cursor-not-allowed disabled:opacity-60"
+      >
         {submitting ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -298,6 +328,12 @@ export function AppointmentForm({
           'Request Appointment'
         )}
       </button>
+
+      {!captchaToken && !submitting && (
+        <p className="mt-2 text-center text-xs text-ink-secondary">
+          Complete the security check above to enable booking submission.
+        </p>
+      )}
 
       <p className="mt-3 text-center text-xs text-ink-secondary">
         Sending this form is a request — confirmed once the clinic calls you back.

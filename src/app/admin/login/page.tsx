@@ -3,16 +3,28 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useCallback, useState } from 'react';
 import { ArrowLeft, Loader2, Lock } from 'lucide-react';
+import { CaptchaWidget } from '@/components/CaptchaWidget';
 import { CLINIC } from '@/data/site-content';
 
 export default function AdminLoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaResetTrigger, setCaptchaResetTrigger] = useState(0);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleCaptchaVerify = useCallback((token: string) => {
+    setCaptchaToken(token);
+  }, []);
+
+  const resetCaptcha = useCallback(() => {
+    setCaptchaToken('');
+    setCaptchaResetTrigger((n) => n + 1);
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -21,23 +33,29 @@ export default function AdminLoginPage() {
       setErrorMsg('Please enter both your email address and password.');
       return;
     }
+    if (!captchaToken) {
+      setErrorMsg('Please complete the security verification before signing in.');
+      return;
+    }
 
     setLoading(true);
     try {
       const res = await fetch('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({ email: email.trim(), password, captchaToken }),
       });
       const json = await res.json();
       if (!res.ok || json.error) {
         setErrorMsg(json.error || `Login failed (HTTP ${res.status}).`);
+        resetCaptcha();
         return;
       }
       router.push('/admin');
       router.refresh();
     } catch {
       setErrorMsg('Network error while contacting the authentication server.');
+      resetCaptcha();
     } finally {
       setLoading(false);
     }
@@ -113,7 +131,19 @@ export default function AdminLoginPage() {
             </div>
           </div>
 
-          <button type="submit" disabled={loading} className="btn-primary mt-6 w-full">
+          <div className="mt-5">
+            <CaptchaWidget
+              action="admin_login"
+              onVerify={handleCaptchaVerify}
+              resetTrigger={captchaResetTrigger}
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading || !captchaToken}
+            className="btn-primary mt-5 w-full disabled:cursor-not-allowed disabled:opacity-60"
+          >
             {loading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -126,6 +156,12 @@ export default function AdminLoginPage() {
               </>
             )}
           </button>
+
+          {!captchaToken && !loading && (
+            <p className="mt-2 text-center text-xs text-ink-secondary">
+              Complete the security check above to enable sign-in.
+            </p>
+          )}
 
           <p className="mt-4 text-center text-xs text-ink-secondary">
             Admin accounts are provisioned securely via the clinic setup API. Public signup is
