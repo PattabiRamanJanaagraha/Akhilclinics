@@ -44,15 +44,17 @@ export function Header() {
           href="/"
           className="group flex min-w-0 items-center gap-3 focus:outline-none focus:ring-2 focus:ring-brand-primary focus:ring-offset-2 rounded-lg"
         >
-          <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full ring-2 ring-brand-primary-100 transition-transform group-hover:scale-105 md:h-11 md:w-11">
-            <Image
-              src={CLINIC.doctor.portrait}
-              alt={CLINIC.doctor.name}
-              fill
-              sizes="44px"
-              className="object-cover"
-              priority
-            />
+          <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[#F7FCFC] p-1 ring-2 ring-brand-primary-100 transition-transform group-hover:scale-105 md:h-11 md:w-11">
+            <div className="relative h-full w-full">
+              <Image
+                src={CLINIC.logoMark}
+                alt={`${CLINIC.name} logo`}
+                fill
+                sizes="44px"
+                className="object-contain"
+                priority
+              />
+            </div>
           </div>
           <div className="min-w-0 leading-tight">
             <div className="truncate font-heading text-base font-bold text-ink-primary md:text-lg">
@@ -73,11 +75,10 @@ export function Header() {
               <Link
                 key={link.href}
                 href={link.href}
-                className={`rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-                  isActive
-                    ? 'bg-brand-primary-soft text-brand-primary'
-                    : 'text-ink-secondary hover:bg-surface-botanical hover:text-ink-primary'
-                }`}
+                className={`rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${isActive
+                  ? 'bg-brand-primary-soft text-brand-primary'
+                  : 'text-ink-secondary hover:bg-surface-botanical hover:text-ink-primary'
+                  }`}
               >
                 {link.label}
               </Link>
@@ -126,11 +127,10 @@ export function Header() {
                   key={link.href}
                   href={link.href}
                   onClick={() => setMobileOpen(false)}
-                  className={`rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
-                    isActive
-                      ? 'bg-brand-primary-soft text-brand-primary'
-                      : 'text-ink-primary hover:bg-surface-soft'
-                  }`}
+                  className={`rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${isActive
+                    ? 'bg-brand-primary-soft text-brand-primary'
+                    : 'text-ink-primary hover:bg-surface-soft'
+                    }`}
                 >
                   {link.label}
                 </Link>
