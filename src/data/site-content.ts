@@ -91,7 +91,7 @@ export const CLINIC = {
     'Evening: 6:30 PM – 7:30 PM',
     'Evening: 7:30 PM – 8:30 PM',
   ],
-  logoMark: '/images/original/logo.png',
+  logoMark: '/images/original/logo.webp',
 };
 
 export const NAV_LINKS = [

@@ -190,3 +190,41 @@ Set these in **Vercel Project Settings → Environment Variables**, then **redep
 - `NEXT_PUBLIC_TURNSTILE_SITE_KEY` = live production Turnstile **Site Key** (widget hostnames: `akhilclinics.com`, `www.akhilclinics.com`, Vercel domain — exclude `localhost`)
 - `TURNSTILE_SECRET_KEY` = live production Turnstile **Secret Key** (never prefix with `NEXT_PUBLIC_`)
 - `TURNSTILE_ALLOWED_HOSTNAMES` = `akhilclinics.com,www.akhilclinics.com` *(optional recommended hardening)*
+
+---
+
+## 7. Admin Appointments Detail Drawer & Outreach CTAs Verification (2026-12-29)
+
+### Scope & Files Changed
+- **Created:**
+  - `src/lib/contact.ts` — pure, zero-dependency phone normalization (`normalizePhoneNumber` with Indian `+91` auto-normalization, leading `0`/`00`, explicit international preservation, malformed fallback), timezone-safe date formatting (`formatAppointmentDate`), status label mapping (`formatStatusLabel`), default clinic WhatsApp template builder (`buildAppointmentWhatsAppMessage`), SSR-safe mobile detection (`detectMobileBrowser`), and device-aware outreach link builder (`buildOutreachLinks` — Option A `https://wa.me/` on desktop, Option C `whatsapp://send?` + `wa.me` fallback URLs on mobile).
+  - `src/components/AppointmentDetailDrawer.tsx` — Light-mode slide-over drawer (`sm:w-[500px] lg:w-[520px]`, full-height `h-[100dvh]` sheet on mobile with safe-area padding), `role="dialog"` / `aria-modal`, `Escape` + backdrop + focus restore + body scroll lock, fresh `GET /api/appointments/[id]` fetch with `AbortController`, sticky header + reference ID copy chip, unsaved-changes discard guard (`X`, `Escape`, backdrop, row switch, `beforeunload`), contact card with copy buttons and 3 brand-green `min-h-[44px]` outreach CTAs (no `#25D366`), mobile WhatsApp `visibilitychange`/`pagehide`-cancelled ~1400ms fallback timer, native `<details>` message preview, dedicated status update card, edit-toggle card (`preferred_date`, `preferred_time_slot`, `notes`), and danger-zone inline delete confirmation (never `window.confirm`).
+- **Modified:**
+  - `src/app/api/appointments/[id]/route.ts` — added `GET` handler with `getAdminSessionFromRequest` (`401`), `admin_users.is_active` check (`403`), UUID validation (`400`), parameterized SQL (`WHERE id = $1`) with `preferred_date::text`, `404` handling, `500` clean DB error envelope, and `Cache-Control: no-store` header on `200`. `PATCH` and `DELETE` remain unchanged.
+  - `src/app/admin/(dashboard)/appointments/page.tsx` — replaced inline status `<select>` and inline delete button/modal with read-only status badges, clickable rows (ignoring interactive descendants and text selection) with active highlight, keyboard `Enter`/`Space` support, dedicated outlined **View** button (`Eye` icon), `?appointment=<id>` URL query sync (`window.history.replaceState` preserving other params), unsaved-changes switch guard, immediate list sync after status/details updates, and delete toast + silent re-fetch (`page - 1` when deleting the last row on page `> 1`).
+  - `docs/openapi.json` — documented `GET /api/appointments/{id}` with cookie auth, UUID parameter, `Cache-Control: no-store`, and `200`, `400`, `401`, `403`, `404`, `500` responses.
+  - `scripts/verify-api.mjs` — added static guardrails (`GET` handler, parameterized SQL, `no-store`, `docs/openapi.json`, schema-free check, `libphonenumber-js` forbidden check), transpiled live unit assertions against `src/lib/contact.ts`, unauthenticated `401` probe for `GET /api/appointments/[id]`, and authenticated `400`/`404`/`200` checks (when `ADMIN_SETUP_SECRET` + DB are configured).
+- **Untouched:** `package.json`, `package-lock.json` (zero new packages), `db/schema.sql` (strictly schema-free; no outreach-logging tables/columns), `/admin/login`, Turnstile CAPTCHA flows, `POST /api/appointments`, `/admin/inquiries`, and public clinic pages.
+
+### Test & Verification Results
+
+| Check | Result | Exact Status / Details |
+| --- | --- | --- |
+| `git diff package.json package-lock.json db/schema.sql` | **PASS** | Empty diff (zero dependency or schema changes) |
+| `npm run typecheck` (`tsc --noEmit`) | **PASS** | Exit `0` (0 TypeScript errors) |
+| `npm run build` (clean rebuild after clearing `.next`) | **PASS** | Exit `0`, 42/42 static pages generated; `/admin/appointments` bundle `12.7 kB` (`119 kB` First Load JS) |
+| `npm run verify:api` (static + `src/lib/contact.ts` unit tests) | **PASS (38/38)** | All guardrails, schema-free check, OpenAPI spec check, phone normalization (`10-digit`, `0`-prefix, `91`/`+91`/`0091`, `+44`, invalid cases), UTC-safe date format, WhatsApp message template omission rules, and desktop/mobile link assertions pass |
+| Live `verify-api.mjs` (`http://localhost:3015`, no DB) | **PASS (44/44)** | Added live unauth `GET /api/appointments/[id]` → `401` |
+| Live route & contract probes (`http://localhost:3015`) | **PASS** | `/admin/appointments` → `HTTP 307 Location=/admin/login`; `/api-docs` → `HTTP 200`; `/api/openapi.json` serves `/api/appointments/{id}.get` with `200,400,401,403,404,500`; unauth `GET /api/appointments/[id]` → `HTTP 401` |
+| Forbidden pattern audit (drawer & appointments page) | **PASS** | `0` hits for `#25D366`, `window.confirm`, or `window.alert` |
+
+### Build Note & Honest Environment Limitations
+- **Transient Windows Next.js trace error:** The first `npm run build` compiled and generated 42/42 pages, then hit a transient `ENOENT` on `.next/server/app/robots.txt/route.js.nft.json`. Clearing `.next` and running a clean `npm run build` succeeded cleanly in 23s with exit code `0`.
+- **Authenticated live PostgreSQL CRUD tests (`DATABASE_URL` not set locally):** `.env` and `.env.local` do not define `DATABASE_URL` in this environment. Unauthenticated `401` and `307` gates, static parameterized SQL checks, and OpenAPI docs were verified live; authenticated `GET /api/appointments/[id]` (`400` invalid UUID, `404` unknown UUID, `200` valid ID with `Cache-Control: no-store`, `403` inactive admin) and `PATCH`/`DELETE` drawer persistence require running against a provisioned PostgreSQL database:
+  ```powershell
+  $env:BASE_URL="http://localhost:3000"
+  $env:ADMIN_SETUP_SECRET="<your-secret>"
+  node scripts/verify-api.mjs
+  ```
+- **Visual browser verification (`1440px` / `390px`) & real mobile WhatsApp handoff:** Authenticated interactive inspection of `/admin/appointments` and the open slide-over drawer at `1440px` and `390px` (overflow, contrast, `Escape` focus restore, URL `?appointment=<id>` reload) could not be executed end-to-end without a live PostgreSQL session and remote Chrome DevTools. Additionally, native `whatsapp://send?` app handoff and its 1400ms `wa.me` fallback should be spot-checked on real iOS Safari and Android Chrome devices.
+- **WhatsApp calling caveat:** WhatsApp does not provide a universal browser URL scheme to auto-dial a voice call directly; **Call on WhatsApp** opens the patient's WhatsApp chat so staff tap the voice call icon inside WhatsApp (documented directly in the drawer UI helper note).

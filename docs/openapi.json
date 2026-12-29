@@ -452,6 +452,42 @@
       }
     },
     "/api/appointments/{id}": {
+      "get": {
+        "tags": ["Appointments"],
+        "summary": "Get appointment details by ID (Admin)",
+        "description": "Fetches a single fresh appointment record by UUID from PostgreSQL. Requires an active authenticated admin session cookie (`akhil_admin_session`). Returns `Cache-Control: no-store` on success.",
+        "security": [{ "cookieAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Appointment details",
+            "headers": {
+              "Cache-Control": {
+                "schema": { "type": "string", "example": "no-store" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": { "$ref": "#/components/schemas/Appointment" },
+                    "error": { "nullable": true, "example": null },
+                    "statusCode": { "type": "integer", "example": 200 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid appointment UUID format", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "403": { "description": "Admin account is inactive", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "404": { "description": "Appointment not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } },
+          "500": { "description": "Database error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } } }
+        }
+      },
       "patch": {
         "tags": ["Appointments"],
         "summary": "Update appointment (Admin)",
