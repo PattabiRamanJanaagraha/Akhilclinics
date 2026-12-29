@@ -34,8 +34,8 @@ Modern, light-mode healthcare web application for **Akhil Clinic** (Dr. P.K. Aso
 - **SEO & Local Healthcare Trust:** Dynamic `sitemap.xml`, `robots.txt`, OpenGraph metadata, and JSON-LD structured data (`Physician`, `MedicalClinic`, `FAQPage`, `Article`, `BreadcrumbList`), plus self-hosted `Plus Jakarta Sans` and `Inter` fonts via `next/font/local` (no runtime or build-time dependency on Google Fonts).
 - **Patient Conversion Flows:** Public appointment booking (`/book-now`, condition/procedure pages) and callback inquiry forms capturing `source_page` attribution, client/server validation, inline errors, and reference ID confirmations.
 - **Bot Protection (Cloudflare Turnstile):** Zero-dependency server-side `siteverify` integration protecting admin login and unauthenticated public booking submissions, while authenticated admin sessions bypass CAPTCHA for one-click inquiry conversion.
-- **Sticky & Floating Quick Actions:** Sticky header navigation with **Book Appointment** CTA, click-to-call (`tel:+919443461752`), WhatsApp quick-action triggers, and embedded Google Maps location card.
-- **Authenticated Admin Dashboard (`/admin`):** Server-side session-protected console featuring KPI summary cards, 14-day Bookings vs. Inquiries chart, Service Demand breakdown, filterable Appointments manager, and Inquiries manager with one-click **Convert to Appointment** linking.
+- **Sticky & Floating Quick Actions:** Sticky header navigation with the circular clinic logo mark (`logo.webp`), **Book Appointment** CTA, click-to-call (`tel:+919443461752`), WhatsApp quick-action triggers, and embedded Google Maps location card.
+- **Authenticated Admin Dashboard (`/admin`):** Server-side session-protected console featuring KPI summary cards, 14-day Bookings vs. Inquiries chart, Service Demand breakdown, filterable Appointments manager with a slide-over detail drawer (`?appointment=<id>` URL sync, fresh `GET /api/appointments/[id]` loading, device-aware call/WhatsApp outreach actions with `+91`/international phone normalization, copyable fields, status/schedule/notes editing with unsaved-changes guards, and inline delete confirmation), and Inquiries manager with one-click **Convert to Appointment** linking.
 - **Interactive API Docs (`/api-docs`):** Built-in Swagger UI backed by a downloadable OpenAPI 3.0.3 JSON spec (`/api/openapi.json` / `docs/openapi.json`).
 - **Zero Vendor Lock-In:** Uses only the official `pg` Node.js driver with raw parameterized SQL (`$1`, `$2`, ...) and Node.js built-in `crypto` — no ORMs, no Supabase SDKs, and no extra auth/CAPTCHA libraries.
 - **Optional Subdomain Routing:** `src/middleware.ts` supports host-header rewrites if subdomains such as `blog.akhilclinics.com` or `book.akhilclinics.com` are later pointed to Vercel.
@@ -80,7 +80,7 @@ akhilclinics/
 │   │   │   └── (dashboard)/       # Server-protected /admin, /admin/appointments, /admin/inquiries
 │   │   ├── api/
 │   │   │   ├── admin/             # users, login, logout, me, analytics
-│   │   │   ├── appointments/      # POST, GET, PATCH /[id], DELETE /[id]
+│   │   │   ├── appointments/      # POST, GET, GET /[id], PATCH /[id], DELETE /[id]
 │   │   │   ├── inquiries/         # POST, GET, PATCH /[id]
 │   │   │   └── openapi.json/      # Serves docs/openapi.json (static GET)
 │   │   ├── api-docs/page.tsx      # Interactive Swagger UI (noindex)
@@ -90,7 +90,7 @@ akhilclinics/
 │   │   ├── not-found.tsx
 │   │   ├── robots.ts
 │   │   └── sitemap.ts
-│   ├── components/                # Header, Footer, FloatingActions, AppointmentForm, InquiryForm, CaptchaWidget, SwaggerViewer, AdminShell, etc.
+│   ├── components/                # Header, Footer, FloatingActions, AppointmentForm, AppointmentDetailDrawer, InquiryForm, CaptchaWidget, SwaggerViewer, AdminShell, etc.
 │   ├── data/
 │   │   ├── site-content.ts        # Typed clinic facts, navigation, fees, expertise, FAQs, media map
 │   │   └── articles-content.ts    # Verbatim condition, procedure, and blog education content
@@ -98,6 +98,7 @@ akhilclinics/
 │   │   ├── api-response.ts        # Standardized { data, error, statusCode } JSON responses
 │   │   ├── auth.ts                # scrypt hashing & HMAC-SHA256 session cookie helpers
 │   │   ├── captcha.ts             # Cloudflare Turnstile server-side siteverify helper
+│   │   ├── contact.ts             # Zero-dependency phone normalization & device-aware outreach links
 │   │   ├── db.ts                  # Singleton pg.Pool with Supabase/RDS SSL auto-handling
 │   │   └── validation.ts          # Input validation, UUID/date/phone checks, status enums
 │   └── middleware.ts              # Optional subdomain host-header rewrite rules
@@ -227,7 +228,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 | `npm run build` | Build the production bundle and prerender all static pages. |
 | `npm run start` | Serve the production build. |
 | `npm run typecheck` | Run TypeScript type checking (`tsc --noEmit`). |
-| `npm run verify:api` | Run static guardrails, DDL checks, `crypto` round-trips, and optional live HTTP API tests. |
+| `npm run verify:api` | Run static guardrails, DDL checks, `crypto` round-trips, `contact.ts` outreach/phone unit tests, and optional live HTTP API tests. |
 | `npm run db:migrate` | Run idempotent PostgreSQL migrations (`db/schema.sql`) and verify tables & indexes via `pg`. |
 
 ---
@@ -256,6 +257,7 @@ All endpoints return a consistent JSON envelope:
 | `GET` | `/api/admin/analytics` | Admin | SQL aggregations: booking/inquiry counts, completion & conversion rates, service breakdown, 14-day trend. |
 | `POST` | `/api/appointments` | Public + Turnstile CAPTCHA (Admin bypass) | Submit a booking request (`201` with reference ID). Requires `captchaToken` (action `book_appointment`) unless called with a valid admin session cookie. |
 | `GET` | `/api/appointments` | Admin | Paginated list supporting `status`, `search`, `fromDate`, `toDate`, `page`, `limit`. |
+| `GET` | `/api/appointments/[id]` | Admin | Fetch a single appointment by UUID (`Cache-Control: no-store`; `400` invalid UUID, `401` unauthenticated, `403` inactive admin, `404` not found). |
 | `PATCH` | `/api/appointments/[id]` | Admin | Update `status`, `preferred_date`, `preferred_time_slot`, or `notes`. |
 | `DELETE` | `/api/appointments/[id]` | Admin | Delete an appointment (`200` or `404`). |
 | `POST` | `/api/inquiries` | Public | Submit a callback/contact inquiry (`201`). |
@@ -286,6 +288,10 @@ curl -X POST http://localhost:3000/api/admin/users \
 
 Then sign in at `/admin/login`. Unauthenticated requests to `/admin`, `/admin/appointments`, or `/admin/inquiries` redirect server-side (`307`) to `/admin/login`.
 
+On `/admin/appointments`, click any row (or press `Enter`/`Space`, or click **View**) to open the slide-over detail drawer synced to `?appointment=<id>`. The drawer fetches fresh details via `GET /api/appointments/[id]`, supports direct **Call**, **WhatsApp Chat**, and **Call on WhatsApp** outreach CTAs (normalized via `src/lib/contact.ts`, using `whatsapp://send?` with a `wa.me` fallback on mobile), and provides inline status updates, schedule/notes editing with unsaved-changes guards, and inline delete confirmation. No outreach logs or extra database tables are added.
+
+> **WhatsApp calling note:** WhatsApp does not expose a universal browser URL scheme to auto-dial a voice call; **Call on WhatsApp** opens the patient's chat so staff can tap the voice call button inside WhatsApp.
+
 ---
 
 ## Design System
@@ -304,7 +310,7 @@ Strictly **Light Mode** with brand colors extracted directly from `https://akhil
 
 ## Verification & Testing
 
-Run static checks (schema, anti-lock-in dependencies, `crypto` primitives, required API routes and CAPTCHA modules, parameterized SQL):
+Run static checks (schema, anti-lock-in dependencies, `crypto` primitives, required API routes, OpenAPI contract, CAPTCHA modules, `contact.ts` normalization/outreach unit tests, and parameterized SQL):
 
 ```bash
 npm run typecheck
